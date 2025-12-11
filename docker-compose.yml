@@ -1,0 +1,61 @@
+version: '3.8'
+
+services:
+  # --- API (O cérebro que recebe os pedidos) ---
+  api:
+    build: .
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - .:/app
+      - ./media:/app/media
+    ports:
+      - "8000:8000"
+    environment:
+      # Monta a URL usando as variáveis do arquivo .env
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL}
+      - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND}
+      - SECRET_KEY=${SECRET_KEY}
+    depends_on:
+      - db
+      - redis
+
+  # --- Worker (O operário que processa a IA pesado) ---
+  worker:
+    build: .
+    command: celery -A app.celery_app.celery worker --loglevel=info
+    volumes:
+      - .:/app
+      - ./media:/app/media
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL}
+      - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND}
+    depends_on:
+      - db
+      - redis
+    deploy:
+      resources:
+        limits:
+          cpus: '3.0'
+          memory: 6G
+
+  # --- Banco de Dados (Com suporte a Vetores/IA) ---
+  db:
+    image: pgvector/pgvector:pg16
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    # REMOVIDO "ports" para segurança. 
+    # Ninguém acessa o banco diretamente pela internet, só a API internamente.
+
+  # --- Redis (Fila de Tarefas) ---
+  redis:
+    image: redis:alpine
+    # REMOVIDO "ports" para segurança. Acesso apenas interno.
+
+volumes:
+  postgres_data:
