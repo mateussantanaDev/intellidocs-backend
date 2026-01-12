@@ -1,0 +1,67 @@
+# --- Python & Venv ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# --- Environment Variables (SEGURANÇA CRÍTICA) ---
+.env
+.env.local
+.env.*
+!.env.example
+# Mantém o .env.example se você criar um para referência
+
+# --- IntelliDocs Media & Uploads ---
+# Ignora todos os arquivos dentro de media (PDFs, WebPs gerados)
+media/*
+# Mas mantém a pasta media vazia no git (necessário para o Docker montar o volume)
+!media/.gitkeep
+
+# --- Docker & Volumes ---
+# Se você mapeou o banco para uma pasta local
+postgres_data/
+pgdata/
+redis_data/
+
+# --- Celery ---
+celerybeat-schedule
+celerybeat.pid
+
+# --- AI & Cache Models ---
+# Caso modelos do HuggingFace sejam baixados localmente
+.cache/
+models/
+*.pt
+*.bin
+*.onnx
+
+# --- IDEs & OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

@@ -1,146 +1,188 @@
-import enum
-from datetime import datetime
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Text, Enum, Float, JSON
-from sqlalchemy.orm import relationship, mapped_column
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, DateTime, Float, Text, JSON
+from sqlalchemy.orm import relationship
+from sqlalchemy.sql import func
 from pgvector.sqlalchemy import Vector
+from enum import Enum 
+from .database import Base
 
-Base = declarative_base()
+# --- CLASSES AUXILIARES (ENUMS) ---
+class DocumentStatus(str, Enum):
+    PENDING = "PENDING"
+    PROCESSING = "PROCESSING"
+    COMPLETED = "COMPLETED"
+    ERROR = "ERROR"
 
-# --- Enums ---
-class UserRole(str, enum.Enum):
+class UserRole(str, Enum):
     SUPER_ADMIN = "super_admin"
     ADMIN = "admin"
     GESTOR = "gestor"
     CONSULTOR = "consultor"
-    ALIMENTADOR = "alimentador"
+    ALIMENTADOR = "alimentador"  # Papel específico para quem apenas envia docs
 
-class DocumentStatus(str, enum.Enum):
-    PROCESSING = "processing"
-    COMPLETED = "completed"
-    ERROR = "error"
-
-# --- Tabelas ---
+# --- MODELOS DO BANCO ---
 
 class Tenant(Base):
     __tablename__ = "tenants"
+
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False)
+    name = Column(String, index=True)
     cnpj = Column(String, unique=True, index=True)
     
-    # Financeiro
+    # Plano contratado (basic, pro, enterprise)
     plan_type = Column(String, default="basic")
     plan_value = Column(Float, default=0.0)
-    next_billing_date = Column(DateTime, nullable=True)
-    payment_status = Column(String, default="em_dia")
     
+    # --- CONTADORES DE USO (MENSAL) ---
+    usage_reports = Column(Integer, default=0) # Quantos relatórios gerou este mês
+    usage_ai_chat = Column(Integer, default=0) # Quantas perguntas fez pro chat
+    usage_pages = Column(Integer, default=0)   # Quantas páginas processou
+    
+    # Controle Financeiro e Bloqueio
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    payment_status = Column(String, default="em_dia")
+    next_billing_date = Column(DateTime, nullable=True) # Data para resetar os contadores
     
-    # Relacionamentos
-    users = relationship("User", back_populates="tenant", cascade="all, delete-orphan")
-    documents = relationship("Document", back_populates="tenant", cascade="all, delete-orphan")
-    departments = relationship("Department", back_populates="tenant", cascade="all, delete-orphan")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-class Department(Base):
-    __tablename__ = "departments"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False)
-    tenant_id = Column(Integer, ForeignKey("tenants.id"))
-    created_at = Column(DateTime, default=datetime.utcnow)
-    tenant = relationship("Tenant", back_populates="departments")
-
-class Notification(Base):
-    __tablename__ = "notifications"
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"))
-    title = Column(String, nullable=False)
-    message = Column(String, nullable=False)
-    type = Column(String, default="info")
-    is_read = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    user = relationship("User", back_populates="notifications")
+    # Relacionamentos (Mantidos iguais)
+    users = relationship("User", back_populates="tenant")
+    departments = relationship("Department", back_populates="tenant")
+    documents = relationship("Document", back_populates="tenant")
+    api_keys = relationship("APIKey", back_populates="tenant")
 
 class User(Base):
     __tablename__ = "users"
+
     id = Column(Integer, primary_key=True, index=True)
-    email = Column(String, unique=True, index=True, nullable=False)
-    hashed_password = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True)
+    hashed_password = Column(String)
     full_name = Column(String)
-    must_change_password = Column(Boolean, default=False)
-    role = Column(Enum(UserRole), default=UserRole.CONSULTOR)
+    role = Column(String, default="consultor")
+    
+    # A secretaria do usuário (ex: "Secretaria de Saúde")
+    department = Column(String, default="Geral")
     
     tenant_id = Column(Integer, ForeignKey("tenants.id"))
-    department = Column(String, nullable=True)
     
     pages_scanned_count = Column(Integer, default=0)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    is_active = Column(Boolean, default=True)
+    must_change_password = Column(Boolean, default=False)
+    account_expiration = Column(DateTime, nullable=True) 
+    
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     tenant = relationship("Tenant", back_populates="users")
-    documents_uploaded = relationship("Document", back_populates="uploader")
-    notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
+    documents = relationship("Document", back_populates="uploaded_by")
+    audit_logs = relationship("AuditLog", back_populates="user")
+    api_keys = relationship("APIKey", back_populates="user")
+
+class Department(Base):
+    __tablename__ = "departments"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"))
+    
+    tenant = relationship("Tenant", back_populates="departments")
+
+class APIKey(Base):
+    __tablename__ = "api_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String)
+    key = Column(String, unique=True, index=True) # Hash da chave
+    
+    user_id = Column(Integer, ForeignKey("users.id"))
+    tenant_id = Column(Integer, ForeignKey("tenants.id"))
+    
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User", back_populates="api_keys")
+    tenant = relationship("Tenant", back_populates="api_keys")
 
 class Document(Base):
     __tablename__ = "documents"
+
     id = Column(Integer, primary_key=True, index=True)
-    title = Column(String, index=True)
-    doc_type = Column(String, index=True, nullable=True) 
-    file_path = Column(String, nullable=False)
-    status = Column(Enum(DocumentStatus), default=DocumentStatus.PROCESSING)
-    total_pages = Column(Integer, default=0)
+    title = Column(String)
+    filename = Column(String)
+    file_path = Column(String)
+    file_size_bytes = Column(Integer)
     
-    # Gestão de Prazos e Validade
+    doc_type = Column(String, default="Geral") 
     expiration_date = Column(DateTime, nullable=True)
-    alert_status = Column(String, default="pending")
-
-    tenant_id = Column(Integer, ForeignKey("tenants.id"))
-    department = Column(String, index=True)
+    alert_status = Column(String, default="pending") 
+    
+    # --- Identifica a secretaria de origem (Snapshot do envio) ---
+    department = Column(String, nullable=True) 
+    
+    status = Column(String, default=DocumentStatus.PENDING) 
+    
     uploaded_by_id = Column(Integer, ForeignKey("users.id"))
-    created_at = Column(DateTime, default=datetime.utcnow)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"))
+    
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
+    total_pages = Column(Integer, default=0)
+
+    uploaded_by = relationship("User", back_populates="documents")
     tenant = relationship("Tenant", back_populates="documents")
-    uploader = relationship("User", back_populates="documents_uploaded")
     pages = relationship("DocumentPage", back_populates="document", cascade="all, delete-orphan")
+    links = relationship("PublicLink", back_populates="document", cascade="all, delete-orphan")
 
 class DocumentPage(Base):
     __tablename__ = "document_pages"
+
     id = Column(Integer, primary_key=True, index=True)
     document_id = Column(Integer, ForeignKey("documents.id"))
-    page_number = Column(Integer, nullable=False)
-    
+    page_number = Column(Integer)
     text_content = Column(Text)
-    image_path = Column(String, nullable=False)
+    image_path = Column(String) 
     
-    # Coordenadas das palavras para Highlight (JSON) 
-    # Ex: [{"t": "CPF", "b": [10, 20, 50, 30]}, ...]
-    ocr_metadata = Column(JSON, nullable=True) 
-    
-    embedding = mapped_column(Vector(384))
+    embedding = Column(Vector(384)) 
+
+    ocr_metadata = Column(JSON, nullable=True)
+
     document = relationship("Document", back_populates="pages")
 
-# --- AUDITORIA ---
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    user_email = Column(String)
-    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True)
-    action = Column(String, nullable=False) # LOGIN, DELETE, DOWNLOAD
-    resource_type = Column(String) # DOCUMENT, USER
+    tenant_id = Column(Integer, nullable=True) 
+    
+    action = Column(String) 
+    resource_type = Column(String) 
     resource_id = Column(String, nullable=True)
     details = Column(String, nullable=True)
-    ip_address = Column(String)
-    user_agent = Column(String)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    user = relationship("User")
+    ip_address = Column(String, nullable=True)
+    
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-# --- API SYNC / WEBHOOKS ---
-class APIKey(Base):
-    __tablename__ = "api_keys"
+    user = relationship("User", back_populates="audit_logs")
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
     id = Column(Integer, primary_key=True, index=True)
-    key = Column(String, unique=True, index=True, nullable=False)
-    label = Column(String)
     user_id = Column(Integer, ForeignKey("users.id"))
-    is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    user = relationship("User")
+    title = Column(String)
+    message = Column(String)
+    type = Column(String, default="info") 
+    is_read = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+class PublicLink(Base):
+    __tablename__ = "public_links"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    document_id = Column(Integer, ForeignKey("documents.id"))
+    token = Column(String, unique=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    expires_at = Column(DateTime(timezone=True))
+    
+    document = relationship("Document", back_populates="links")
